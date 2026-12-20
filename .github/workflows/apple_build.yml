@@ -29,7 +29,14 @@
 #   - mac_store: the Mac App Store build: sandboxed (Release.entitlements),
 #     an installer .pkg, uploaded to App Store Connect when upload is on.
 #   - iphone: the iPhone/iPad build (TrulySuite-<name>-iOS.ipa), uploaded
-#     to App Store Connect (and so TestFlight) when upload is on.
+#     to App Store Connect (and so TestFlight) when upload is on; and an ad
+#     hoc .ipa (registered iPhones) PUBLISHED on trulysuite.com with its
+#     install manifest (TrulySuite-<name>-iOS.ipa and .plist; upload_build.sh
+#     and ipa_manifest.py from .github/scripts; /downloads/ serves them; the
+#     user, 2026-12-18: "ALL GITHUB BUILDS BY DEFAULT SHOULD BE PUSHED TO
+#     TRULYSUITE.COM"; secret BUILD_UPLOAD_TOKEN; publish: false leaves it
+#     private). The App Store .ipa cannot be installed from a web page, so
+#     it is never the one published.
 name: Truly Apple build
 
 on:
@@ -94,6 +101,14 @@ on:
         description: Extensions the ipa must hold
         type: string
         default: ''
+      short:
+        description: The app's short name (its uploads on trulysuite.com)
+        type: string
+        default: ''
+      publish:
+        description: Publish the ad hoc .ipa on trulysuite.com (false sends it private)
+        type: string
+        default: 'true'
 
 env:
   FLUTTER_VERSION: '3.47.5'
@@ -270,7 +285,8 @@ jobs:
   iphone:
     if: ${{ inputs.iphone }}
     runs-on: macos-latest
-    timeout-minutes: 90
+    # The build plus up to an hour publishing the .ipa on trulysuite.com.
+    timeout-minutes: 150
     defaults:
       run:
         working-directory: ${{ inputs.folder }}
@@ -442,6 +458,46 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/out"
           cp build/appstore/*.ipa "$GITHUB_WORKSPACE/out/TrulySuite-$NAME-iOS.ipa" 2>/dev/null || true
           [ "$UPLOAD" = "true" ] && echo "Uploaded build $BUILD_NUMBER (iPhone) to App Store Connect." || true
+
+      # The ad hoc .ipa (the registered iPhones; as Truly One's ios.yml) and
+      # its install manifest, published on trulysuite.com (upload_build.sh;
+      # /downloads/ serves them). Not in out/: the App Store .ipa there has
+      # the same name and is the artifact.
+      - name: Ad hoc .ipa on trulysuite.com
+        if: ${{ inputs.short != '' }}
+        continue-on-error: true
+        timeout-minutes: 60
+        env:
+          TEAM: ${{ secrets.IOS_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          NAME: ${{ inputs.name }}
+          SHORT: ${{ inputs.short }}
+          BUILD_UPLOAD_TOKEN: ${{ secrets.BUILD_UPLOAD_TOKEN }}
+          BUILD_UPLOAD_URL: ${{ secrets.BUILD_UPLOAD_URL }}
+          BUILD_PUBLISH: ${{ inputs.publish }}
+        run: |
+          cat > "$RUNNER_TEMP/adhoc.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>release-testing</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>compileBitcode</key><false/>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath build/Runner.xcarchive \
+            -exportOptionsPlist "$RUNNER_TEMP/adhoc.plist" -exportPath build/adhoc \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
+          OUT="TrulySuite-$NAME-iOS"
+          PUB="$RUNNER_TEMP/publish"; rm -rf "$PUB"; mkdir -p "$PUB"
+          cp build/adhoc/*.ipa "$PUB/$OUT.ipa"
+          SITE="${BUILD_UPLOAD_URL:-https://trulysuite.com}"; SITE="${SITE%/}"
+          python3 -I "$GITHUB_WORKSPACE/.github/scripts/ipa_manifest.py" "$PUB/$OUT.ipa" "$PUB/$OUT.plist" "$SITE/downloads/$OUT.ipa"
+          bash "$GITHUB_WORKSPACE/.github/scripts/upload_build.sh" "$PUB" "$SHORT" ios "${{ github.run_id }}" "$BUILD_NUMBER"
 
       # Each of the app's extensions really in the archive (codemagic.yaml's
       # check, 2026-12-16): a target that built but was not embedded fails here.

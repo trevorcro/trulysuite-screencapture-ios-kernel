@@ -721,6 +721,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  truly_folder_access:
+    dependency: "direct main"
+    description:
+      path: "../truly_folder_access"
+      relative: true
+    source: path
+    version: "0.1.0"
   truly_ui:
     dependency: "direct main"
     description:

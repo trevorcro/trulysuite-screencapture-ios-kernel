@@ -1,11 +1,17 @@
 #!/bin/bash
-# Kernel-only iPhone builds (2026-12-17/18): the app comes as a Dart kernel
-# made on Windows, gzipped and encrypted (kernel/app.dill.gz.enc), not as
+# Kernel-only iPhone builds (2026-12-17/18), and Android APKs on a Linux
+# runner since 2026-12-18: the app comes as a Dart kernel made on Windows
+# for that platform, gzipped and encrypted (kernel/app.dill.gz.enc), not as
 # source. Copied into every build repo as .github/scripts/use_kernel.sh by
 # tools\apple\kernel.ps1 and run by the workflows (TrulySuiteFriends ios.yml,
-# tools\apple\apple_build.yml) right after Flutter is set up:
+# tools\apple\apple_build.yml, tools\github\android_build.yml) right after
+# Flutter is set up (Linux and macOS alike):
 #   bash "$GITHUB_WORKSPACE/.github/scripts/use_kernel.sh"
 # With no kernel (a private source build) it does nothing.
+# An argument names the kernel file in kernel/ (desktop repos hold two,
+# 2026-12-18: windows.dill.gz.enc, linux.dill.gz.enc); app.dill.gz.enc when
+# none. On a Windows runner it runs in Git Bash (the flutter bash script
+# hands over to flutter.bat there).
 #
 # The key is the repo's TRULY_KERNEL_KEY secret (64 hex characters, from
 # %USERPROFILE%\.trustedmutuals\ios-kernel.key on the user's PC). File
@@ -15,10 +21,12 @@
 # kernel named by TRULY_PREBUILT_DILL instead of compiling, and the tool is
 # rebuilt once with the patch. gen_snapshot then makes the app from it,
 # obfuscated: TRULY_OBFUSCATE is what the workflows add to their
-# flutter build --config-only lines, the mapping kept outside the app.
+# flutter build --config-only lines, the mapping kept outside the app. The
+# Android APK workflow does not use it (APKs are never obfuscated, build
+# rule 8).
 set -euo pipefail
 W="$GITHUB_WORKSPACE"
-K="$W/kernel/app.dill.gz.enc"
+K="$W/kernel/${1:-app.dill.gz.enc}"
 if [ ! -f "$K" ]; then echo "No kernel: a source build."; exit 0; fi
 if [ -z "${TRULY_KERNEL_KEY:-}" ]; then echo "No TRULY_KERNEL_KEY secret: the kernel cannot be opened."; exit 1; fi
 IV=$(head -c 16 "$K" | od -An -tx1 | tr -d ' \n')

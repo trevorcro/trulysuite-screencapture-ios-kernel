@@ -14,10 +14,13 @@ set -euo pipefail
 D="$1"
 if [ -z "${TRULY_KERNEL_KEY:-}" ]; then echo "No TRULY_KERNEL_KEY: uploads left as they are (private repo)."; exit 0; fi
 if [ ! -d "$D" ]; then echo "Nothing in $D to seal."; exit 0; fi
+# The IV as bytes from openssl itself, its hex from od (no xxd: not on every
+# runner image, 2026-12-18, the Linux Android builds).
 seal() {
-  IV=$(openssl rand -hex 16)
-  { printf '%s' "$IV" | xxd -r -p; openssl enc -aes-256-cbc -K "$TRULY_KERNEL_KEY" -iv "$IV" -in "$1"; } > "$1.enc"
-  rm -f "$1"
+  openssl rand -out "$1.iv" 16
+  IV=$(od -An -tx1 "$1.iv" | tr -d ' \n')
+  { cat "$1.iv"; openssl enc -aes-256-cbc -K "$TRULY_KERNEL_KEY" -iv "$IV" -in "$1"; } > "$1.enc"
+  rm -f "$1" "$1.iv"
   echo "Sealed $(basename "$1")"
 }
 for p in "$D"/*; do

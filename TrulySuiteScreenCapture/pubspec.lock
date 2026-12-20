@@ -963,6 +963,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  truly_panorama:
+    dependency: transitive
+    description:
+      path: "../packages/truly_panorama"
+      relative: true
+    source: path
+    version: "0.1.0"
   truly_permissions:
     dependency: "direct main"
     description:
