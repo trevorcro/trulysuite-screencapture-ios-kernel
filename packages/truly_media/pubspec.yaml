@@ -37,6 +37,10 @@ dependencies:
   # No permission.
   truly_folder_access:
     path: ../truly_folder_access
+  # A QR code in a picture shown full screen: where it goes, Open in
+  # browser and Copy (QrLinkBar, 2026-12-19). Pure Dart, no permission.
+  truly_qr:
+    path: ../truly_qr
   video_player: ^2.14.0
   web: ^1.1.1
   video_player_win: ^3.3.1
