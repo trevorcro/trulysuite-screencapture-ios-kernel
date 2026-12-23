@@ -33,7 +33,7 @@
 #   - iphone: the iPhone/iPad build (TrulySuite-<name>-iOS.ipa), uploaded
 #     to App Store Connect (and so TestFlight) when upload is on; and an ad
 #     hoc .ipa (registered iPhones) PUBLISHED on trulysuite.com with its
-#     install manifest (TrulySuite-<name>-iOS.ipa and .plist; upload_build.sh
+#     install manifest (TrulySuite-<name>-iOS.ipa and .plist; publish_build.py
 #     and ipa_manifest.py from .github/scripts; /downloads/ serves them; the
 #     user, 2026-12-18: "ALL GITHUB BUILDS BY DEFAULT SHOULD BE PUSHED TO
 #     TRULYSUITE.COM"; secret BUILD_UPLOAD_TOKEN; publish: false leaves it
@@ -118,6 +118,11 @@ on:
         description: Publish the ad hoc .ipa on trulysuite.com (false sends it private)
         type: string
         default: 'true'
+
+permissions:
+  # write: the downloads go into a GitHub Release of this repo, which
+  # trulysuite.com pulls from (publish_build.py; the user, 2026-12-22).
+  contents: write
 
 env:
   FLUTTER_VERSION: '3.47.5'
@@ -266,13 +271,32 @@ jobs:
         run: |
           cp macos/Runner/Release.entitlements "$RUNNER_TEMP/store.entitlements"
           cp macos/Runner/Direct.entitlements macos/Runner/Release.entitlements
+          # webcrypto 0.6.1's BoringSSL does not link for Intel Macs
+          # (2026-12-22, Contacts: "_fiat_p256_adx_mul" undefined for
+          # x86_64), so an app with it is built for Apple Silicon only.
+          ARCH_ARGS=""
+          if grep -q '"name": "webcrypto"' .dart_tool/package_config.json 2>/dev/null; then
+            ARCH_ARGS="ARCHS=arm64 ONLY_ACTIVE_ARCH=NO"
+            echo "webcrypto: Apple Silicon only"
+          fi
           xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner \
             -configuration Release -destination 'generic/platform=macOS' \
-            -archivePath build/direct.xcarchive archive \
+            -archivePath build/direct.xcarchive archive $ARCH_ARGS \
             DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic ENABLE_HARDENED_RUNTIME=YES \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
-            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" | tail -40
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
+            > "$RUNNER_TEMP/direct.log" 2>&1 || true
+          tail -40 "$RUNNER_TEMP/direct.log"
+          # Its errors, wherever they are in the log (tail alone hid Flutter
+          # Assemble's own error, 2026-12-22: Contacts' Mac download).
+          grep -iE "error:|error \(|target .* failed" "$RUNNER_TEMP/direct.log" | sort -u | head -60 || true
+          if [ ! -d build/direct.xcarchive ]; then
+            echo "=== Flutter Assemble's own output"
+            # Xcode's few hundred `export` lines skipped: Flutter's own words
+            # follow them.
+            awk '/^PhaseScriptExecution .*Flutter\\ Assemble/{p=1;n=0} p && !/^    export /{print; if(++n>150){p=0}}' "$RUNNER_TEMP/direct.log"
+          fi
           cp "$RUNNER_TEMP/store.entitlements" macos/Runner/Release.entitlements
           test -d build/direct.xcarchive
 
@@ -346,7 +370,7 @@ jobs:
           ls -l "$OUT"
 
       # The notarized download published on trulysuite.com (2026-12-20, as
-      # every GitHub build since 2026-12-18, build rule 16): upload_build.sh,
+      # every GitHub build since 2026-12-18, build rule 16): publish_build.py,
       # platform macos; /downloads/TrulySuite-<Name>-macOS.zip serves it.
       # The App Store .pkg never is.
       - name: Mac download on trulysuite.com
@@ -356,6 +380,7 @@ jobs:
         env:
           NAME: ${{ inputs.name }}
           SHORT: ${{ inputs.short }}
+          GH_TOKEN: ${{ github.token }}
           BUILD_UPLOAD_TOKEN: ${{ secrets.BUILD_UPLOAD_TOKEN }}
           BUILD_UPLOAD_URL: ${{ secrets.BUILD_UPLOAD_URL }}
           BUILD_PUBLISH: ${{ inputs.publish }}
@@ -367,7 +392,7 @@ jobs:
               cp "$GITHUB_WORKSPACE/out/TrulySuite-$NAME-macOS.$f" "$PUB/"
             fi
           done
-          bash "$GITHUB_WORKSPACE/.github/scripts/upload_build.sh" "$PUB" "$SHORT" macos "${{ github.run_id }}" "$BUILD_NUMBER"
+          python3 -I "$GITHUB_WORKSPACE/.github/scripts/publish_build.py" "$PUB" "$SHORT" macos "${{ github.run_id }}" "$BUILD_NUMBER"
 
       # ------------------------------------------- the Mac App Store
       - name: Archive (Mac App Store, sandboxed)
@@ -377,13 +402,25 @@ jobs:
           KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ISSUER: ${{ secrets.ASC_ISSUER_ID }}
         run: |
+          # Apple Silicon only with webcrypto, as the download (above).
+          ARCH_ARGS=""
+          if grep -q '"name": "webcrypto"' .dart_tool/package_config.json 2>/dev/null; then
+            ARCH_ARGS="ARCHS=arm64 ONLY_ACTIVE_ARCH=NO"
+          fi
           xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner \
             -configuration Release -destination 'generic/platform=macOS' \
-            -archivePath build/store.xcarchive archive \
+            -archivePath build/store.xcarchive archive $ARCH_ARGS \
             DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
-            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" | tail -40
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
+            > "$RUNNER_TEMP/store.log" 2>&1 || true
+          tail -40 "$RUNNER_TEMP/store.log"
+          grep -iE "error:|error \(|target .* failed" "$RUNNER_TEMP/store.log" | sort -u | head -60 || true
+          if [ ! -d build/store.xcarchive ]; then
+            echo "=== Flutter Assemble's own output"
+            awk '/^PhaseScriptExecution .*Flutter\\ Assemble/{p=1;n=0} p && !/^    export /{print; if(++n>150){p=0}}' "$RUNNER_TEMP/store.log"
+          fi
           test -d build/store.xcarchive
 
       - name: Export (Mac App Store)
@@ -623,7 +660,7 @@ jobs:
           [ "$UPLOAD" = "true" ] && echo "Uploaded build $BUILD_NUMBER (iPhone) to App Store Connect." || true
 
       # The ad hoc .ipa (the registered iPhones; as Truly One's ios.yml) and
-      # its install manifest, published on trulysuite.com (upload_build.sh;
+      # its install manifest, published on trulysuite.com (publish_build.py;
       # /downloads/ serves them). Not in out/: the App Store .ipa there has
       # the same name and is the artifact.
       - name: Ad hoc .ipa on trulysuite.com
@@ -636,6 +673,7 @@ jobs:
           ISSUER: ${{ secrets.ASC_ISSUER_ID }}
           NAME: ${{ inputs.name }}
           SHORT: ${{ inputs.short }}
+          GH_TOKEN: ${{ github.token }}
           BUILD_UPLOAD_TOKEN: ${{ secrets.BUILD_UPLOAD_TOKEN }}
           BUILD_UPLOAD_URL: ${{ secrets.BUILD_UPLOAD_URL }}
           BUILD_PUBLISH: ${{ inputs.publish }}
@@ -660,7 +698,7 @@ jobs:
           cp build/adhoc/*.ipa "$PUB/$OUT.ipa"
           SITE="${BUILD_UPLOAD_URL:-https://trulysuite.com}"; SITE="${SITE%/}"
           python3 -I "$GITHUB_WORKSPACE/.github/scripts/ipa_manifest.py" "$PUB/$OUT.ipa" "$PUB/$OUT.plist" "$SITE/downloads/$OUT.ipa"
-          bash "$GITHUB_WORKSPACE/.github/scripts/upload_build.sh" "$PUB" "$SHORT" ios "${{ github.run_id }}" "$BUILD_NUMBER"
+          python3 -I "$GITHUB_WORKSPACE/.github/scripts/publish_build.py" "$PUB" "$SHORT" ios "${{ github.run_id }}" "$BUILD_NUMBER"
 
       # Each of the app's extensions really in the archive (codemagic.yaml's
       # check, 2026-12-16): a target that built but was not embedded fails here.
