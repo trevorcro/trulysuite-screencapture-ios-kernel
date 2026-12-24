@@ -130,7 +130,8 @@ env:
 jobs:
   mac:
     if: ${{ inputs.mac_direct || inputs.mac_store }}
-    runs-on: macos-latest
+    # Build rule 25: GitHub is short of Apple silicon Macs (macos-latest).
+    runs-on: macos-26-intel
     timeout-minutes: 90
     defaults:
       run:
@@ -484,7 +485,8 @@ jobs:
 
   iphone:
     if: ${{ inputs.iphone }}
-    runs-on: macos-latest
+    # Build rule 25, as the Mac job above.
+    runs-on: macos-26-intel
     # The build plus up to an hour publishing the .ipa on trulysuite.com.
     timeout-minutes: 150
     defaults:
